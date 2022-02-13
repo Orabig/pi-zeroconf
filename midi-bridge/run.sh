@@ -9,6 +9,6 @@
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 GITBASE="$(cd "$(dirname "$0")/.." && pwd)"
-git pull -C $GITBASE
+git -C $GITBASE pull &
 $DIR/run_tty_midi.sh &
 $DIR/run_connect.sh &
