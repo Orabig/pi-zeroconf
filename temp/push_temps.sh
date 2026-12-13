@@ -19,6 +19,7 @@ while true; do
     then
 	    TEMP=$(cat $BASE/28-$probe/w1_slave | perl -ne 'print $1/1000.0 if /t=(\d+)/')
 	    echo $TEMP'°'
+            do_temp.pl $TEMP
 	    echo -n "home.temp.$probe:$TEMP|g" | nc -w 1 -u $GRAPHITE 8125
 	else
 		echo "crc not ok"

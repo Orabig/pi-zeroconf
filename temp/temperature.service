@@ -3,7 +3,7 @@ Description=Temperature push to graphite Service
 
 [Service]
 Type=simple
-ExecStart=/home/pi/pi-zeroconf/temp/push_temps.sh gandalf.crocoware.com
+ExecStart=/home/pi/pi-zeroconf/temp/push_temps.sh Croco7
 
 [Install]
 WantedBy=multi-user.target
