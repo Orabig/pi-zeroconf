@@ -27,7 +27,9 @@ my $count = 0;
 
 my $wifi = '';
 
-my $GRAPHITE='gandalf.crocoware.com';
+# Metrics server (StatsD over UDP), configured in /etc/default/pi-zeroconf
+my $METRICS_HOST = $ENV{METRICS_HOST} // '';
+my $METRICS_PORT = $ENV{METRICS_PORT} || 8125;
 
 while(1) {
 	
@@ -43,8 +45,10 @@ while(1) {
 		my $hostname = qx!hostname!; chomp $hostname;
 		my $uptime = uptime();
 		my $data = "home.uptime.$hostname:$uptime|g";
-		print "Sending '$data' to $GRAPHITE";
-		qx!echo -n "$data" | nc -w 1 -u $GRAPHITE 8125!;
+		if ($METRICS_HOST) {
+			print "Sending '$data' to $METRICS_HOST:$METRICS_PORT";
+			qx!echo -n "$data" | nc -w 1 -u $METRICS_HOST $METRICS_PORT!;
+		}
 		$count=0;
 		next;
 	}

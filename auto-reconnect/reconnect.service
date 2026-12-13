@@ -3,6 +3,7 @@ Description=Autoreconnect network when lost or reboot
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/default/pi-zeroconf
 ExecStart=/usr/bin/reconnect.pl
 
 [Install]

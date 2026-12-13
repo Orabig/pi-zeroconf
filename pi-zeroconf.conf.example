@@ -1,0 +1,4 @@
+# Copy to /etc/default/pi-zeroconf (managed by ansible, see ../raspberry)
+# Metrics server receiving StatsD over UDP (e.g. Netdata)
+METRICS_HOST=192.168.1.16
+METRICS_PORT=8125

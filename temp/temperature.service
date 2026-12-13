@@ -1,9 +1,10 @@
 [Unit]
-Description=Temperature push to graphite Service
+Description=Temperature push to metrics server
 
 [Service]
 Type=simple
-ExecStart=/home/pi/pi-zeroconf/temp/push_temps.sh Croco7
+EnvironmentFile=-/etc/default/pi-zeroconf
+ExecStart=/home/pi/pi-zeroconf/temp/push_temps.sh
 
 [Install]
 WantedBy=multi-user.target
