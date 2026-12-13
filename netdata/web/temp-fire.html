@@ -33,6 +33,10 @@
   button:disabled { opacity: 0.4; cursor: default; }
   button.active { background: var(--accent); border-color: var(--accent); color: #14100c; font-weight: 600; }
   .spacer { flex: 1; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; }
+  .toggle .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .toggle.off { color: var(--muted); text-decoration: line-through; }
+  .toggle.off .dot { opacity: 0.3; }
   .range { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 10px 8px; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
@@ -83,6 +87,8 @@
     <button id="fwd" title="Avancer (flèche droite)">▶</button>
     <button id="live" title="Revenir au temps réel">Direct</button>
     <span class="spacer"></span>
+    <button id="cpu-toggle" class="toggle" title="Afficher / masquer la courbe CPU (meilleure échelle pour la sonde)">
+      <span class="dot" style="background:#5aa9ff"></span>Courbe CPU</button>
     <span id="range" class="range"></span>
   </div>
 
@@ -152,6 +158,24 @@ function timeAxis(u, splits, ax, space, incr) {
 
 let plot = null;
 
+// Courbe CPU masquable (choix mémorisé dans le navigateur) : l'échelle s'adapte alors à la sonde
+const CPU_LABEL = 'CPU fire';
+let showCpu = localStorage.getItem('temp-fire.showCpu') !== '0';
+function renderCpuToggle() {
+  $('cpu-toggle').classList.toggle('off', !showCpu);
+}
+function setCpuVisible(show) {
+  showCpu = show;
+  localStorage.setItem('temp-fire.showCpu', show ? '1' : '0');
+  renderCpuToggle();
+  if (!plot) return;
+  const idx = plot.series.findIndex(s => s.label === CPU_LABEL);
+  if (idx > 0 && plot.series[idx].show !== show) {
+    plot.setSeries(idx, { show });
+    plot.setData(plot.data);          // recalcule l'échelle des températures
+  }
+}
+
 function createPlot(labels) {
   const el = $('chart');
   const axis = { stroke: '#8a93a6', grid: { stroke: '#222833', width: 1 }, ticks: { stroke: '#222833', width: 1 } };
@@ -168,6 +192,7 @@ function createPlot(labels) {
       { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleString('fr-FR') },
       ...labels.slice(1).map(l => ({
         label: l, stroke: COLORS[l] || '#c0c4cc', width: 2,
+        show: l === CPU_LABEL ? showCpu : true,
         fill: (COLORS[l] || '#c0c4cc') + '14',
         points: { show: false },
         value: (u, v) => v == null ? '–' : v.toFixed(1) + ' °C',
@@ -190,6 +215,10 @@ function createPlot(labels) {
         ctx.restore();
       }],
       // Glisser : zoom sur la zone sélectionnée
+      // Clic sur la légende : garder le bouton synchronisé
+      setSeries: [(u, i) => {
+        if (i != null && u.series[i].label === CPU_LABEL && u.series[i].show !== showCpu) setCpuVisible(u.series[i].show);
+      }],
       setSelect: [u => {
         if (u.select.width < 5) return;
         const a = u.posToVal(u.select.left, 'x'), b = u.posToVal(u.select.left + u.select.width, 'x');
@@ -331,6 +360,8 @@ function renderButtons() {
   $('fwd').disabled = view.end == null;
 }
 
+$('cpu-toggle').onclick = () => setCpuVisible(!showCpu);
+renderCpuToggle();
 $('back').onclick = () => pan(-1);
 $('fwd').onclick = () => pan(1);
 $('live').onclick = () => setRange(view.win, null);
