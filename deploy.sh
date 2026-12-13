@@ -4,7 +4,7 @@
 # Usage : ./deploy.sh [ansible-playbook options]
 #   ./deploy.sh                       deploy to all Pis of the [pi_zeroconf] group
 #   ./deploy.sh --check               dry run, shows the differences
-#   ./deploy.sh --tags temperature    only the temperature service (or: reconnect)
+#   ./deploy.sh --tags temperature    only the temperature service (or: reconnect, netdata)
 #   ./deploy.sh --limit fire.home     only one Pi
 #
 # Files are copied from this working copy (no need to commit, nor git on the Pi).

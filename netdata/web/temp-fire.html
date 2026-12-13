@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Temp fire</title>
+<link rel="stylesheet" href="vendor/uPlot.min.css">
+<style>
+  :root {
+    --bg: #0e1117; --panel: #161b24; --border: #232a36; --text: #e6e9ef;
+    --muted: #8a93a6; --grid: #222833; --accent: #ff8a3d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 28px 24px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .status { color: var(--muted); font-size: 13px; }
+  .status.stale { color: #ff6b6b; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 22px 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+  .card .label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .card .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .card .value { font-size: 34px; font-weight: 650; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .card .value small { font-size: 17px; color: var(--muted); font-weight: 400; margin-left: 2px; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  #ranges { display: flex; gap: 6px; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+           padding: 6px 12px; cursor: pointer; font: inherit; font-size: 13px; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #14100c; font-weight: 600; }
+  .spacer { flex: 1; }
+  .range { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 10px 8px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .uplot .u-legend { color: var(--text); font-size: 13px; }
+  .uplot .u-select { background: rgba(255, 138, 61, 0.15); }
+  .error { color: #ff6b6b; font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Temp <span>fire</span></h1>
+    <div id="status" class="status">Chargement…</div>
+  </header>
+
+  <section class="cards">
+    <div class="card"><div class="label"><span class="dot" style="background:#ff8a3d"></span>Sonde</div>
+      <div class="value" id="v-sonde">–</div></div>
+    <div class="card"><div class="label"><span class="dot" style="background:#5aa9ff"></span>CPU fire</div>
+      <div class="value" id="v-cpu">–</div></div>
+    <div class="card"><div class="label">Uptime fire</div>
+      <div class="value" id="v-uptime">–</div></div>
+  </section>
+
+  <div class="toolbar">
+    <span id="ranges"></span>
+    <button id="back" title="Reculer (flèche gauche)">◀</button>
+    <button id="fwd" title="Avancer (flèche droite)">▶</button>
+    <button id="live" title="Revenir au temps réel">Direct</button>
+    <span class="spacer"></span>
+    <span id="range" class="range"></span>
+  </div>
+
+  <div class="panel"><div id="chart"></div></div>
+  <div id="error" class="error"></div>
+  <div class="hint">Glisser pour zoomer sur une période · molette pour zoomer/dézoomer · double-clic pour dézoomer ·
+    ◀ ▶ (ou flèches du clavier) pour se déplacer dans le temps</div>
+</main>
+
+<script src="vendor/uPlot.iife.min.js"></script>
+<script>
+// Données : graphiques définis dans statsd.d/temp-fire.conf (Netdata de fire)
+// Servie par fire : données locales. Servie par le Netdata du PC : données
+// reçues de fire en streaming, sous /host/fire (ou ?host=<nom> dans l'URL).
+const HOST = new URLSearchParams(location.search).get('host') || 'fire';
+let PREFIX = '';
+const CHART = 'temp_fire.temperatures';
+const UPTIME = 'temp_fire.uptime';
+const COLORS = { 'Sonde': '#ff8a3d', 'CPU fire': '#5aa9ff' };
+const RANGES = [['1h', 3600], ['6h', 6 * 3600], ['24h', 86400], ['7j', 7 * 86400], ['30j', 30 * 86400], ['1an', 365 * 86400]];
+const MIN_WINDOW = 600;      // zoom maximum : 10 minutes
+const MIN_GROUP = 20;        // fire envoie toutes les ~9 s : au moins 20 s par point pour éviter les trous
+const REFRESH = 10000;       // rafraîchissement en direct (ms)
+const HEIGHT = 440;
+
+const now = () => Math.floor(Date.now() / 1000);
+const view = { win: 86400, end: null };   // end = null : temps réel
+const bounds = () => { const b = view.end ?? now(); return [b - view.win, b]; };
+
+const $ = id => document.getElementById(id);
+const fmt = t => new Date(t * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+async function query(chart, after, before, points) {
+  const url = `${PREFIX}/api/v1/data?chart=${chart}&after=${after}&before=${before}&points=${points}` +
+              `&group=average&format=json&options=seconds%7Cflip`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${chart} : HTTP ${r.status}`);
+  return r.json();
+}
+
+// Dernière valeur non nulle de chaque série sur les `secs` dernières secondes
+async function latest(chart, secs) {
+  const json = await query(chart, -secs, 0, 6);
+  const out = {};
+  json.labels.slice(1).forEach((l, i) => {
+    const row = [...json.data].reverse().find(r => r[i + 1] != null);
+    out[l] = row ? row[i + 1] : null;
+  });
+  return out;
+}
+
+// Axe du temps au format français (24 h)
+const pad = n => String(n).padStart(2, '0');
+function timeAxis(u, splits, ax, space, incr) {
+  return splits.map((t, i) => {
+    const d = new Date(t * 1000);
+    const day = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    if (incr >= 86400) return day;
+    const newDay = i === 0 || new Date(splits[i - 1] * 1000).getDate() !== d.getDate();
+    return newDay ? `${hm}\n${day}` : hm;
+  });
+}
+
+let plot = null;
+
+function createPlot(labels) {
+  const el = $('chart');
+  const axis = { stroke: '#8a93a6', grid: { stroke: '#222833', width: 1 }, ticks: { stroke: '#222833', width: 1 } };
+  plot = new uPlot({
+    width: el.clientWidth,
+    height: HEIGHT,
+    cursor: {
+      drag: { x: true, y: false, setScale: false },
+      bind: { dblclick: () => () => { zoom(2); return null; } },
+    },
+    scales: { x: { time: true, range: () => bounds() } },
+    axes: [{ ...axis, values: timeAxis }, { ...axis, size: 60, values: (u, vals) => vals.map(v => v + '°') }],
+    series: [
+      { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleString('fr-FR') },
+      ...labels.slice(1).map(l => ({
+        label: l, stroke: COLORS[l] || '#c0c4cc', width: 2,
+        fill: (COLORS[l] || '#c0c4cc') + '14',
+        points: { show: false },
+        value: (u, v) => v == null ? '–' : v.toFixed(1) + ' °C',
+      })),
+    ],
+    hooks: {
+      // Glisser : zoom sur la zone sélectionnée
+      setSelect: [u => {
+        if (u.select.width < 5) return;
+        const a = u.posToVal(u.select.left, 'x'), b = u.posToVal(u.select.left + u.select.width, 'x');
+        u.setSelect({ left: 0, width: 0 }, false);
+        setRange(b - a, b);
+      }],
+      // Molette : zoom centré sur le curseur
+      ready: [u => u.over.addEventListener('wheel', e => {
+        e.preventDefault();
+        const rect = u.over.getBoundingClientRect();
+        zoom(e.deltaY > 0 ? 1.5 : 1 / 1.5, u.posToVal(e.clientX - rect.left, 'x'));
+      }, { passive: false })],
+    },
+  }, [[], ...labels.slice(1).map(() => [])], el);
+}
+
+function toColumns(json) {
+  const cols = json.labels.map(() => []);
+  for (const row of json.data) row.forEach((v, i) => cols[i].push(v));
+  return cols;
+}
+
+let pending = 0;
+async function refresh() {
+  const id = ++pending;
+  const [after, before] = bounds();
+  const width = $('chart').clientWidth || 800;
+  const points = Math.max(2, Math.min(Math.round(width / 2), Math.floor(view.win / MIN_GROUP)));
+  renderButtons();
+  $('range').textContent = `${fmt(after)} → ${view.end == null ? 'maintenant' : fmt(before)}`;
+  try {
+    const json = await query(CHART, after, before, points);
+    if (id !== pending) return;                // une requête plus récente a été lancée
+    if (!plot) createPlot(json.labels);
+    plot.setData(toColumns(json));
+    $('error').textContent = '';
+  } catch (e) {
+    $('error').textContent = 'Erreur : ' + e.message;
+  }
+}
+
+async function refreshCards() {
+  try {
+    const t = await latest(CHART, 60);
+    const val = v => v == null ? '–' : `${v.toFixed(1)}<small>°C</small>`;
+    $('v-sonde').innerHTML = val(t['Sonde']);
+    $('v-cpu').innerHTML = val(t['CPU fire']);
+    const ok = Object.values(t).some(v => v != null);
+    $('status').textContent = ok ? `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}` : 'Aucune donnée depuis 1 minute';
+    $('status').classList.toggle('stale', !ok);
+  } catch (e) {
+    $('status').textContent = 'Netdata injoignable';
+    $('status').classList.add('stale');
+  }
+  try {
+    const h = (await latest(UPTIME, 300))['uptime'];
+    $('v-uptime').innerHTML = h == null ? '–' :
+      h >= 24 ? `${Math.floor(h / 24)}<small>j</small> ${Math.floor(h % 24)}<small>h</small>`
+              : `${Math.floor(h)}<small>h</small> ${Math.round((h % 1) * 60)}<small>min</small>`;
+  } catch (e) { /* pas encore de données d'uptime */ }
+}
+
+function setRange(win, end) {
+  view.win = Math.max(MIN_WINDOW, Math.round(win));
+  view.end = end == null || end >= now() - 5 ? null : Math.round(end);
+  // Période prédéfinie en direct : reflétée dans l'URL (#24h…) pour les favoris
+  const preset = view.end == null && RANGES.find(([, secs]) => secs === view.win);
+  history.replaceState(null, '', preset ? '#' + preset[0] : location.pathname);
+  refresh();
+}
+function zoom(factor, center) {
+  const [a, b] = bounds();
+  const c = center ?? (a + b) / 2;
+  const ratio = (c - a) / (b - a);
+  const win = Math.max(MIN_WINDOW, (b - a) * factor);
+  setRange(win, c + win * (1 - ratio));
+}
+function pan(direction) {
+  const [, b] = bounds();
+  setRange(view.win, Math.min(now(), b + direction * view.win / 2));
+}
+
+function renderButtons() {
+  $('ranges').innerHTML = '';
+  for (const [label, secs] of RANGES) {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.classList.toggle('active', view.end == null && view.win === secs);
+    btn.onclick = () => setRange(secs, null);
+    $('ranges').appendChild(btn);
+  }
+  $('live').classList.toggle('active', view.end == null);
+  $('fwd').disabled = view.end == null;
+}
+
+$('back').onclick = () => pan(-1);
+$('fwd').onclick = () => pan(1);
+$('live').onclick = () => setRange(view.win, null);
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') pan(-1);
+  if (e.key === 'ArrowRight' && view.end != null) pan(1);
+});
+window.addEventListener('resize', () => plot && plot.setSize({ width: $('chart').clientWidth, height: HEIGHT }));
+
+// Le graphique est-il local ? Sinon, lire celui de fire via le parent
+async function detectHost() {
+  const r = await fetch(`/api/v1/chart?chart=${CHART}`);
+  PREFIX = r.ok ? '' : `/host/${HOST}`;
+  document.title = `Temp ${HOST}`;
+}
+
+const initial = RANGES.find(([label]) => '#' + label === location.hash);
+detectHost().finally(() => {
+  setRange(initial ? initial[1] : view.win, null);
+  refreshCards();
+});
+setInterval(() => { if (view.end == null) refresh(); refreshCards(); }, REFRESH);
+</script>
+</body>
+</html>

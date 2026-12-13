@@ -1,6 +1,10 @@
-# Copy to /etc/default/pi-zeroconf (managed by ansible, see ../raspberry)
-# Metrics server receiving StatsD over UDP (e.g. Netdata)
-METRICS_HOST=192.168.1.16
+# /etc/default/pi-zeroconf (managed by ansible, see ../raspberry)
+# Metrics are sent to the local Netdata (StatsD), which streams them to the PC
+METRICS_HOST=127.0.0.1
 METRICS_PORT=8125
-# udp or tcp (tcp when the server is behind netsh portproxy, e.g. Docker in WSL nat mode)
-METRICS_PROTO=tcp
+# udp or tcp
+METRICS_PROTO=udp
+# Fan relay (optional, defaults shown)
+#FAN_GPIO=14
+#FAN_ON=25
+#FAN_OFF=24
