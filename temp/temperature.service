@@ -4,7 +4,7 @@ Description=Temperature push to metrics server
 [Service]
 Type=simple
 EnvironmentFile=-/etc/default/pi-zeroconf
-ExecStart=/home/pi/pi-zeroconf/temp/push_temps.sh
+ExecStart=/usr/local/bin/push_temps.sh
 
 [Install]
 WantedBy=multi-user.target

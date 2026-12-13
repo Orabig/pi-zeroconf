@@ -36,6 +36,9 @@ else
   echo "$BOOT : Fixed"
 fi
 
+echo Install push_temps.sh and do_temp.pl in /usr/local/bin
+sudo install -m 755 push_temps.sh do_temp.pl /usr/local/bin/
+
 echo Configure temperature.service
 sudo cp temperature.service /lib/systemd/system/
 echo systemd daemon reload
