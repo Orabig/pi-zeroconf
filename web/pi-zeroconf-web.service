@@ -1,0 +1,13 @@
+[Unit]
+Description=pi-zeroconf mini web site (temperatures, fan control) on port 80
+After=network.target netdata.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/pi-zeroconf
+ExecStart=/usr/local/bin/pi-zeroconf-web.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

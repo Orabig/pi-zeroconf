@@ -39,6 +39,18 @@
   .uplot .u-legend { color: var(--text); font-size: 13px; }
   .uplot .u-select { background: rgba(255, 138, 61, 0.15); }
   .error { color: #ff6b6b; font-size: 13px; margin-top: 8px; }
+  /* Ventilateur */
+  .card .value.fan-on { color: #3ddc97; }
+  .badge { margin-left: auto; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+           background: #2a2f3a; color: var(--muted); }
+  .badge.forced { background: rgba(255, 138, 61, 0.18); color: var(--accent); }
+  .seg { display: flex; gap: 4px; margin-top: 10px; }
+  .seg button { flex: 1; padding: 5px 0; }
+  .seg button.active { background: #3ddc97; border-color: #3ddc97; color: #0c1410; }
+  .seg button[data-mode="auto"].active { background: var(--accent); border-color: var(--accent); color: #14100c; }
+  .card.busy { opacity: 0.6; }
+  .legend-fan { display: inline-block; width: 12px; height: 10px; background: rgba(61, 220, 151, 0.25);
+                border: 1px solid rgba(61, 220, 151, 0.6); vertical-align: -1px; margin-right: 4px; }
 </style>
 </head>
 <body>
@@ -53,6 +65,14 @@
       <div class="value" id="v-sonde">–</div></div>
     <div class="card"><div class="label"><span class="dot" style="background:#5aa9ff"></span>CPU fire</div>
       <div class="value" id="v-cpu">–</div></div>
+    <div class="card" id="fan-card"><div class="label"><span class="dot" id="fan-dot" style="background:#4a5160"></span>Ventilateur
+        <span class="badge" id="fan-mode" hidden></span></div>
+      <div class="value" id="v-fan">–</div>
+      <div class="seg" id="fan-ctl" hidden>
+        <button data-mode="auto" title="Selon la température (marche au-dessus de 25 °C, arrêt sous 24 °C)">Auto</button>
+        <button data-mode="on" title="Forcer en marche">Marche</button>
+        <button data-mode="off" title="Forcer à l'arrêt">Arrêt</button>
+      </div></div>
     <div class="card"><div class="label">Uptime fire</div>
       <div class="value" id="v-uptime">–</div></div>
   </section>
@@ -68,7 +88,7 @@
 
   <div class="panel"><div id="chart"></div></div>
   <div id="error" class="error"></div>
-  <div class="hint">Glisser pour zoomer sur une période · molette pour zoomer/dézoomer · double-clic pour dézoomer ·
+  <div class="hint"><span class="legend-fan"></span>ventilateur allumé · Glisser pour zoomer sur une période · molette pour zoomer/dézoomer · double-clic pour dézoomer ·
     ◀ ▶ (ou flèches du clavier) pour se déplacer dans le temps</div>
 </main>
 
@@ -81,6 +101,9 @@ const HOST = new URLSearchParams(location.search).get('host') || 'fire';
 let PREFIX = '';
 const CHART = 'temp_fire.temperatures';
 const UPTIME = 'temp_fire.uptime';
+const FAN = 'temp_fire.fan';
+let FAN_API = false;          // servie par le mini-site de fire (port 80) : pilotage du ventilateur
+let fanBands = [[], []];      // [temps, état 0/1] pour les zones du graphique
 const COLORS = { 'Sonde': '#ff8a3d', 'CPU fire': '#5aa9ff' };
 const RANGES = [['1h', 3600], ['6h', 6 * 3600], ['24h', 86400], ['7j', 7 * 86400], ['30j', 30 * 86400], ['1an', 365 * 86400]];
 const MIN_WINDOW = 600;      // zoom maximum : 10 minutes
@@ -151,6 +174,21 @@ function createPlot(labels) {
       })),
     ],
     hooks: {
+      // Zones vertes : ventilateur allumé (dessinées sous les courbes)
+      drawClear: [u => {
+        const [ts, vals] = fanBands;
+        if (!ts.length) return;
+        const ctx = u.ctx, { top, height } = u.bbox;
+        const step = ts.length > 1 ? ts[1] - ts[0] : 10;
+        ctx.save();
+        ctx.fillStyle = 'rgba(61, 220, 151, 0.10)';
+        for (let i = 0; i < ts.length; i++) {
+          if (!(vals[i] >= 0.5)) continue;
+          const x0 = u.valToPos(ts[i], 'x', true), x1 = u.valToPos(ts[i] + step, 'x', true);
+          ctx.fillRect(x0, top, Math.max(1, x1 - x0), height);
+        }
+        ctx.restore();
+      }],
       // Glisser : zoom sur la zone sélectionnée
       setSelect: [u => {
         if (u.select.width < 5) return;
@@ -183,8 +221,12 @@ async function refresh() {
   renderButtons();
   $('range').textContent = `${fmt(after)} → ${view.end == null ? 'maintenant' : fmt(before)}`;
   try {
-    const json = await query(CHART, after, before, points);
+    const [json, fan] = await Promise.all([
+      query(CHART, after, before, points),
+      query(FAN, after, before, points).catch(() => null),   // pas encore de données
+    ]);
     if (id !== pending) return;                // une requête plus récente a été lancée
+    fanBands = fan ? toColumns(fan) : [[], []];
     if (!plot) createPlot(json.labels);
     plot.setData(toColumns(json));
     $('error').textContent = '';
@@ -206,6 +248,7 @@ async function refreshCards() {
     $('status').textContent = 'Netdata injoignable';
     $('status').classList.add('stale');
   }
+  refreshFan();
   try {
     const h = (await latest(UPTIME, 300))['uptime'];
     $('v-uptime').innerHTML = h == null ? '–' :
@@ -213,6 +256,47 @@ async function refreshCards() {
               : `${Math.floor(h)}<small>h</small> ${Math.round((h % 1) * 60)}<small>min</small>`;
   } catch (e) { /* pas encore de données d'uptime */ }
 }
+
+// Ventilateur : via l'API du mini-site si disponible, sinon d'après la métrique
+function showFan(state, mode) {
+  const on = state === 'on';
+  $('v-fan').textContent = state == null ? '–' : on ? 'Allumé' : 'Éteint';
+  $('v-fan').classList.toggle('fan-on', on);
+  $('fan-dot').style.background = on ? '#3ddc97' : '#4a5160';
+  $('fan-mode').hidden = mode == null;
+  if (mode != null) {
+    $('fan-mode').textContent = mode === 'auto' ? 'auto' : 'forcé';
+    $('fan-mode').classList.toggle('forced', mode !== 'auto');
+    document.querySelectorAll('#fan-ctl button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  }
+}
+async function refreshFan() {
+  try {
+    if (FAN_API) {
+      const r = await fetch('/api/fan');
+      const f = await r.json();
+      showFan(f.state, f.mode);
+    } else {
+      const v = (await latest(FAN, 60))['Ventilateur'];
+      showFan(v == null ? null : v >= 0.5 ? 'on' : 'off', null);
+    }
+  } catch (e) { showFan(null, null); }
+}
+async function setFanMode(mode) {
+  $('fan-card').classList.add('busy');
+  try {
+    const r = await fetch('/api/fan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ mode }) });
+    const f = await r.json();
+    if (!r.ok) throw new Error(f.error || r.status);
+    showFan(f.state, f.mode);
+    $('error').textContent = '';
+  } catch (e) {
+    $('error').textContent = 'Ventilateur : ' + e.message;
+  }
+  $('fan-card').classList.remove('busy');
+}
+document.querySelectorAll('#fan-ctl button').forEach(b => b.onclick = () => setFanMode(b.dataset.mode));
 
 function setRange(win, end) {
   view.win = Math.max(MIN_WINDOW, Math.round(win));
@@ -256,8 +340,20 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('resize', () => plot && plot.setSize({ width: $('chart').clientWidth, height: HEIGHT }));
 
-// Le graphique est-il local ? Sinon, lire celui de fire via le parent
+// Où sont les données ?
+//  - mini-site de fire (port 80) : API du ventilateur, Netdata relayé sous /netdata
+//  - Netdata de fire (port 19999) : données locales
+//  - Netdata du PC : données de fire sous /host/fire
 async function detectHost() {
+  try {
+    const r = await fetch('/api/fan');
+    if (r.ok && (r.headers.get('Content-Type') || '').includes('json')) {
+      FAN_API = true;
+      PREFIX = '/netdata';
+      $('fan-ctl').hidden = false;
+      return;
+    }
+  } catch (e) { /* pas de mini-site */ }
   const r = await fetch(`/api/v1/chart?chart=${CHART}`);
   PREFIX = r.ok ? '' : `/host/${HOST}`;
   document.title = `Temp ${HOST}`;

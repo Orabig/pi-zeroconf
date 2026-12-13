@@ -56,6 +56,9 @@ while true; do
     FAILS=$((FAILS + 1))
     [ "$FAILS" -eq "$FAN_FAILSAFE" ] && do_temp.pl off
   fi
+  # Fan state (1 = on) for the dashboard
+  if do_temp.pl status | grep -q '"state":"on"'; then FAN=1; else FAN=0; fi
+  send "home.fan.$(hostname):$FAN|g"
 
   sleep 5
 done
