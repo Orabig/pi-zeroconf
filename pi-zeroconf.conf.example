@@ -2,3 +2,5 @@
 # Metrics server receiving StatsD over UDP (e.g. Netdata)
 METRICS_HOST=192.168.1.16
 METRICS_PORT=8125
+# udp or tcp (tcp when the server is behind netsh portproxy, e.g. Docker in WSL nat mode)
+METRICS_PROTO=tcp

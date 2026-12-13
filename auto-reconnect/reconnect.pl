@@ -30,6 +30,7 @@ my $wifi = '';
 # Metrics server (StatsD over UDP), configured in /etc/default/pi-zeroconf
 my $METRICS_HOST = $ENV{METRICS_HOST} // '';
 my $METRICS_PORT = $ENV{METRICS_PORT} || 8125;
+my $METRICS_PROTO = $ENV{METRICS_PROTO} || 'udp'; # udp or tcp
 
 while(1) {
 	
@@ -46,8 +47,12 @@ while(1) {
 		my $uptime = uptime();
 		my $data = "home.uptime.$hostname:$uptime|g";
 		if ($METRICS_HOST) {
-			print "Sending '$data' to $METRICS_HOST:$METRICS_PORT";
-			qx!echo -n "$data" | nc -w 1 -u $METRICS_HOST $METRICS_PORT!;
+			print "Sending '$data' to $METRICS_PROTO://$METRICS_HOST:$METRICS_PORT";
+			if ($METRICS_PROTO eq 'tcp') {
+				qx!printf '%s\\n' "$data" | nc -w 1 $METRICS_HOST $METRICS_PORT!;
+			} else {
+				qx!printf '%s' "$data" | nc -w 1 -u $METRICS_HOST $METRICS_PORT!;
+			}
 		}
 		$count=0;
 		next;

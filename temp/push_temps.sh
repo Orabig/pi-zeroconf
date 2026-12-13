@@ -5,9 +5,15 @@ BASE=/sys/bus/w1/devices
 # The first argument, if given, overrides METRICS_HOST
 METRICS_HOST=${1:-$METRICS_HOST}
 METRICS_PORT=${METRICS_PORT:-8125}
+METRICS_PROTO=${METRICS_PROTO:-udp}   # udp or tcp
 
 send() {
-  [ -n "$METRICS_HOST" ] && echo -n "$1" | nc -w 1 -u "$METRICS_HOST" "$METRICS_PORT"
+  [ -n "$METRICS_HOST" ] || return
+  if [ "$METRICS_PROTO" = tcp ]; then
+    printf '%s\n' "$1" | nc -w 1 "$METRICS_HOST" "$METRICS_PORT"
+  else
+    printf '%s' "$1" | nc -w 1 -u "$METRICS_HOST" "$METRICS_PORT"
+  fi
 }
 
 
